@@ -1,9 +1,9 @@
 # @file patina-qemu-pr-validation.yml
 #
 # A workflow that runs QEMU-based validation after CI succeeds for a pull
-# request. This validates that the PR changes to patina-dxe-core-qemu still
+# request or merge group. This validates that changes to patina-dxe-core-qemu still
 # produce a firmware image that boots successfully on QEMU, and compares EFI
-# binary sizes against the PR's target branch.
+# binary sizes against the PR's target branch or the merge group's base SHA.
 #
 # Copyright (c) Microsoft Corporation.
 # SPDX-License-Identifier: Apache-2.0
@@ -32,14 +32,53 @@ jobs:
     name: Gather Incoming PR Metadata
     if: |
       github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.event == 'pull_request'
+      (github.event.workflow_run.event == 'pull_request' ||
+       github.event.workflow_run.event == 'merge_group')
     outputs:
-      pr_number: ${{ steps.pr-info.outputs.pr_number }}
-      base_ref: ${{ steps.pr-info.outputs.base_ref }}
+      pr_number: ${{ steps.pr-info.outputs.pr_number || steps.merge-group.outputs.pr_number }}
+      base_ref: ${{ steps.pr-info.outputs.base_ref || steps.merge-group.outputs.base_ref }}
       skip: ${{ steps.pr-info.outputs.skip }}
       skip_reason: ${{ steps.pr-info.outputs.skip_reason }}
     steps:
+      - name: Download Merge Group Metadata
+        if: github.event.workflow_run.event == 'merge_group'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: patina-merge-group
+          path: metadata
+          github-token: ${{ github.token }}
+          run-id: ${{ github.event.workflow_run.id }}
+
+      - name: Resolve Merge Group
+        id: merge-group
+        if: github.event.workflow_run.event == 'merge_group'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const fs = require('fs');
+            const target = JSON.parse(fs.readFileSync('metadata/merge-group.json', 'utf8'));
+            const run = context.payload.workflow_run;
+            const sha = /^[a-f0-9]{40}$/;
+            if (!sha.test(target.head_sha) || !sha.test(target.base_sha) ||
+                target.head_sha !== run.head_sha || target.run_id !== run.id ||
+                !Number.isSafeInteger(target.run_attempt) ||
+                target.run_attempt <= 0 || target.run_attempt > run.run_attempt) {
+              throw new Error('Merge group metadata does not match the triggering CI run.');
+            }
+            core.setOutput('pr_number', '0');
+            core.setOutput('base_ref', target.base_sha);
+
+      - name: Preserve Merge Group Target for Result Reporting
+        if: github.event.workflow_run.event == 'merge_group'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: patina-merge-group
+          path: metadata/merge-group.json
+          if-no-files-found: error
+          overwrite: true
+
       - name: Get PR Information
+        if: github.event.workflow_run.event == 'pull_request'
         id: pr-info
         shell: bash
         env:
@@ -128,7 +167,7 @@ jobs:
     name: Run Patina QEMU Validation
     needs: [prepare]
     if: needs.prepare.result == 'success' && needs.prepare.outputs.skip != 'true'
-    uses: OpenDevicePartnership/patina-devops/.github/workflows/PatinaQemuPrValidation.yml@main
+    uses: OpenDevicePartnership/patina-devops/.github/workflows/PatinaQemuPrValidation.yml@qemu_val_merge_queue_support
     with:
       dxe-core-qemu-ref: ${{ github.event.workflow_run.head_sha }}
       base-ref: ${{ needs.prepare.outputs.base_ref }}

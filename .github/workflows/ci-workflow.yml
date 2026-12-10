@@ -1,7 +1,7 @@
 # @file ci-workflow.yml
 #
-# A workflow that runs basic CI tests and Rust CI tests, triggered on a pull_request or push to
-# main.
+# A workflow that runs basic CI tests and Rust CI tests for PRs, merge groups,
+# and pushes to main.
 #
 # NOTE: This file is automatically synchronized from Patina DevOps. Update the original file there
 #       instead of the file in this repo.
@@ -23,6 +23,10 @@ on:
   pull_request:
     branches:
       - main
+  merge_group:
+    types: [checks_requested]
+    branches:
+      - main
 
 # Do not allow more than one instance of this workflow to run at the same
 # time for the same PR ref (branch). Prefer head_ref but fall back to ref
@@ -34,6 +38,34 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  merge-group-metadata:
+    name: Save Merge Group Metadata
+    if: github.event_name == 'merge_group'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Write Merge Group Metadata
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const fs = require('fs');
+            fs.mkdirSync('metadata', { recursive: true });
+            fs.writeFileSync('metadata/merge-group.json', JSON.stringify({
+              head_sha: context.payload.merge_group.head_sha,
+              base_sha: context.payload.merge_group.base_sha,
+              run_id: context.runId,
+              run_attempt: Number(process.env.GITHUB_RUN_ATTEMPT),
+            }));
+
+      - name: Upload Merge Group Metadata
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: patina-merge-group
+          path: metadata/merge-group.json
+          if-no-files-found: error
+          overwrite: true
+
   ci_workflow:
     name: Run
     uses: OpenDevicePartnership/patina-devops/.github/workflows/CiWorkflow.yml@582514461ffdc9346fbd1e606dc8f03b09d44946 # v0.3.17

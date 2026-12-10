@@ -20,9 +20,11 @@ permissions:
 
 jobs:
   post-process:
-    uses: OpenDevicePartnership/patina-devops/.github/workflows/PatinaQemuPrValidationPost.yml@main
+    uses: OpenDevicePartnership/patina-devops/.github/workflows/PatinaQemuPrValidationPost.yml@qemu_val_merge_queue_support
     with:
       conclusion: ${{ github.event.workflow_run.conclusion }}
-      head-sha: ${{ github.event.workflow_run.head_sha }}
+      # workflow_run here points at a workflow_run-triggered validation run,
+      # so its head_sha is the default branch, not the validation target.
+      head-sha: ''
       triggering-run-id: ${{ fromJSON(github.event.workflow_run.id) }}
     secrets: inherit
